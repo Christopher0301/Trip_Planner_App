@@ -140,7 +140,7 @@ tr.total td{font-weight:600;border-bottom:0;background:var(--surface2)}
     <section class="panel" id="p-setup" hidden></section>
   </main>
 
-  <div class="foot"><span>Trips are saved in this browser on this device only. Use Setup to back one up.</span></div>
+  <div class="foot"><span>Trips are saved in this browser. Turn on sync in Setup to share them between your devices.</span></div>
 </div>
 
 <script>
@@ -173,7 +173,7 @@ function setP(o,p,v){var ks=p.split("."),l=ks.pop(),t=ks.reduce(function(a,k){re
 function str(v){return typeof v==="string"?v:(v==null?"":String(v))}
 
 /* ---------- trip model ---------- */
-function blank(){return {id:uid(),name:"New trip",start:"",saveBy:"",people:2,homeSym:"$",homeName:"",localSym:"$",localName:"",rate:1,
+function blank(){return {id:uid(),u:0,name:"New trip",start:"",saveBy:"",people:2,homeSym:"$",homeName:"",localSym:"$",localName:"",rate:1,
   fuel:{on:false,km:null,kmpl:10,price:0,allow:0},reserve:0,saved:0,notes:"",legs:[],lines:[],groups:[],stops:[],tips:[]}}
 function normalize(o){
   var t=blank();if(!o||typeof o!=="object")return t;
@@ -184,6 +184,7 @@ function normalize(o){
     if(o.fuel.km!=null&&o.fuel.km!==""&&isFinite(parseFloat(o.fuel.km)))t.fuel.km=parseFloat(o.fuel.km);
     ["kmpl","price","allow"].forEach(function(k){if(isFinite(parseFloat(o.fuel[k])))t.fuel[k]=parseFloat(o.fuel[k])})}
   if(t.fuel.kmpl<=0)t.fuel.kmpl=10;
+  t.u=isFinite(parseFloat(o.u))?parseFloat(o.u):0;
   var A=function(x){return Array.isArray(x)?x:[]};
   t.legs=A(o.legs).map(function(l){l=l||{};return {id:str(l.id)||uid(),date:str(l.date),from:str(l.from),to:str(l.to),km:num(l.km),hours:str(l.hours),nights:Math.max(0,Math.round(num(l.nights)))}});
   t.lines=A(o.lines).map(function(l){l=l||{};return {id:str(l.id)||uid(),label:str(l.label),cat:CATS.indexOf(l.cat)>=0?l.cat:"Other",amount:num(l.amount),cur:l.cur==="home"?"home":"local",
@@ -217,13 +218,15 @@ var TEMPLATES=[["blank","Blank trip",function(){return {name:"New trip"}}],["roa
 function load(){
   try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r);if(o&&Array.isArray(o.trips)&&o.trips.length){
     var trips=o.trips.map(function(t){var n=normalize(t);n.id=str(t.id)||uid();return n});
-    return {cur:trips.some(function(t){return t.id===o.cur})?o.cur:trips[0].id,trips:trips}}}}catch(e){}
+    return {cur:trips.some(function(t){return t.id===o.cur})?o.cur:trips[0].id,trips:trips,dead:(o.dead&&typeof o.dead==="object")?o.dead:{}}}}}catch(e){}
   var m=normalize({name:"My first trip"});m.id=uid();
-  return {cur:m.id,trips:[m]};
+  return {cur:m.id,trips:[m],dead:{}};
 }
 var DB=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}}
+function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}}
+function save(){saveLocal();schedulePush()}
 function T(){for(var i=0;i<DB.trips.length;i++)if(DB.trips[i].id===DB.cur)return DB.trips[i];return DB.trips[0]}
+function touch(){var t=T();if(t)t.u=Date.now()}
 
 /* ---------- calculations ---------- */
 function totalKm(t){return t.legs.reduce(function(a,l){return a+num(l.km)},0)}
@@ -321,7 +324,7 @@ function rGuide(t){
   return h;
 }
 function rSetup(t){
-  var h='<div class="card"><h2>This trip</h2><div class="fields">'+fld("Name",inp("name",{label:"Trip name"}),"wide")+fld("Start date",inp("start",{type:"date"}))+fld("Travellers",inp("people",{type:"number",step:1,min:1}))+'</div></div>'+
+  var h=rSync()+'<div class="card"><h2>This trip</h2><div class="fields">'+fld("Name",inp("name",{label:"Trip name"}),"wide")+fld("Start date",inp("start",{type:"date"}))+fld("Travellers",inp("people",{type:"number",step:1,min:1}))+'</div></div>'+
   '<div class="card"><h2>Currencies</h2><p class="sub" style="margin-bottom:10px">Home is what you budget in. Local is what you pay in on the trip.</p><div class="fields">'+
   fld("Home symbol",inp("homeSym",{rec:1,ph:"R, $, EUR"}))+fld("Home name",inp("homeName",{rec:1,ph:"ZAR"}))+fld("Local symbol",inp("localSym",{rec:1,ph:"P, $, EUR"}))+fld("Local name",inp("localName",{rec:1,ph:"BWP"}))+'</div><p class="note" style="margin-top:8px">Set the exchange rate in the Budget tab.</p></div>'+
   '<div class="card"><h2>Your trips</h2><div class="fields"><label class="f">Start from<select id="newtpl">'+TEMPLATES.map(function(x){return '<option value="'+x[0]+'">'+esc(x[1])+'</option>'}).join("")+'</select></label></div>'+
@@ -431,7 +434,7 @@ function onEdit(e){
   else v=el.value;
   setP(t,p,v);
   if(p.indexOf("lines.")===0&&/\.amount$/.test(p)&&t.lines[+p.split(".")[1]].status==="quote"&&v>0){t.lines[+p.split(".")[1]].status="prov";var se=q('[data-p="'+p.replace(/amount$/,"status")+'"]');if(se)se.value="prov"}
-  save();
+  touch();save();
   if(el.dataset.re||(el.dataset.rec&&e.type==="change")){renderAll();return}
   refresh();
 }
@@ -442,7 +445,7 @@ q("#tripsel").addEventListener("change",function(e){DB.cur=e.target.value;save()
 function move(arr,i,d){var j=i+d;if(j<0||j>=arr.length)return;var x=arr[i];arr[i]=arr[j];arr[j]=x}
 function newTripFrom(tplId){
   var cur=T(),tpl=TEMPLATES.filter(function(x){return x[0]===tplId})[0]||TEMPLATES[0],raw=tpl[2](),t=normalize(raw);
-  t.id=uid();
+  t.id=uid();t.u=Date.now();
   if(tplId!=="botswana"){t.homeSym=cur.homeSym;t.homeName=cur.homeName;t.localSym=cur.homeSym;t.localName=cur.homeName;t.rate=1;t.people=cur.people;var d=new Date();d.setDate(d.getDate()+90);t.start=iso(d)}
   DB.trips.push(t);DB.cur=t.id;save();location.hash="setup";show();ui.focus='[data-p="name"]';
 }
@@ -450,7 +453,7 @@ var impTimer=null;
 document.addEventListener("click",function(e){
   var b=e.target.closest("[data-act]");if(!b)return;
   if(b.classList.contains("arm")&&!b.dataset.armed){b.dataset.armed="1";var old=b.textContent;b.textContent="Sure?";setTimeout(function(){if(b.isConnected){b.textContent=old;delete b.dataset.armed}},3500);return}
-  var a=b.dataset.act,i=+b.dataset.i,j=+b.dataset.j,t=T();
+  var a=b.dataset.act,i=+b.dataset.i,j=+b.dataset.j,t=T(),mod=!/^(toggle-edit|del-trip)$/.test(a);
   if(a==="add-leg"){t.legs.push({id:uid(),date:"",from:t.legs.length?t.legs[t.legs.length-1].to:"",to:"",km:0,hours:"",nights:0});ui.focus='[data-p="legs.'+(t.legs.length-1)+'.to"]'}
   else if(a==="del-leg")t.legs.splice(i,1);
   else if(a==="up-leg")move(t.legs,i,-1);
@@ -465,17 +468,99 @@ document.addEventListener("click",function(e){
   else if(a==="del-stop")t.stops.splice(i,1);
   else if(a==="toggle-edit")ui.edit=!ui.edit;
   else if(a==="new-trip"){newTripFrom(q("#newtpl").value);ui.edit=false;renderAll();return}
-  else if(a==="dup-trip"){var c=normalize(JSON.parse(JSON.stringify(t)));c.id=uid();c.name=(t.name||"Trip")+" (copy)";DB.trips.push(c);DB.cur=c.id;ui.edit=false}
-  else if(a==="del-trip"){DB.trips=DB.trips.filter(function(x){return x.id!==t.id});if(!DB.trips.length){var nb=blank();DB.trips.push(nb)}DB.cur=DB.trips[0].id;ui.edit=false}
+  else if(a==="dup-trip"){var c=normalize(JSON.parse(JSON.stringify(t)));c.id=uid();c.u=Date.now();c.name=(t.name||"Trip")+" (copy)";DB.trips.push(c);DB.cur=c.id;ui.edit=false}
+  else if(a==="del-trip"){DB.dead=DB.dead||{};DB.dead[t.id]=Date.now();DB.trips=DB.trips.filter(function(x){return x.id!==t.id});if(!DB.trips.length){var nb=blank();nb.u=Date.now();DB.trips.push(nb)}DB.cur=DB.trips[0].id;ui.edit=false}
   else if(a==="export"){q("#exportbox").value=JSON.stringify(t,null,2);q("#impmsg").textContent="";return}
   else if(a==="copy"){var box=q("#exportbox");if(!box.value)box.value=JSON.stringify(t,null,2);
     var done=function(m){q("#impmsg").textContent=m};
     try{navigator.clipboard.writeText(box.value).then(function(){done("Copied.")},function(){box.select();done("Text selected. Copy it with your device.")})}catch(x){box.select();done("Text selected. Copy it with your device.")}return}
+  else if(a==="sync-connect"){var rp=q("#syncrepo").value.trim().replace(/^https?:\/\/github\.com\//,"").replace(/\.git$/,"").split("/");connect(rp[0]||"",rp[1]||"",q("#synctoken").value);return}
+  else if(a==="sync-code"){try{var cc=JSON.parse(b64d(q("#syncin").value.trim().replace(/^tps1\./,"")));connect(String(cc.o),String(cc.r),String(cc.t))}catch(x){setMsg("That sync code is not valid.")}return}
+  else if(a==="sync-now"){doSync();return}
+  else if(a==="sync-copy"){var bx=q("#synccode");bx.value="tps1."+b64e(JSON.stringify(SYNC.cfg));try{navigator.clipboard.writeText(bx.value).then(function(){setMsg("Sync code copied.")},function(){bx.select();setMsg("Code selected. Copy it with your device.")})}catch(x){bx.select();setMsg("Code selected. Copy it with your device.")}return}
+  else if(a==="sync-off"){SYNC.cfg=null;try{localStorage.removeItem(CFGKEY)}catch(x){}setMsg("");renderAll();return}
   else if(a==="import"){var m=q("#impmsg");
-    try{var o=JSON.parse(q("#exportbox").value);if(!o||typeof o!=="object"||Array.isArray(o))throw 0;var n=normalize(o);n.id=uid();if(!n.name||n.name==="New trip")n.name=str(o.name)||"Imported trip";DB.trips.push(n);DB.cur=n.id;save();location.hash="overview";ui.edit=false;renderAll();return}
+    try{var o=JSON.parse(q("#exportbox").value);if(!o||typeof o!=="object"||Array.isArray(o))throw 0;var n=normalize(o);n.id=uid();n.u=Date.now();if(!n.name||n.name==="New trip")n.name=str(o.name)||"Imported trip";DB.trips.push(n);DB.cur=n.id;save();location.hash="overview";ui.edit=false;renderAll();return}
     catch(x){m.textContent="That is not a trip. Paste the full text from Show this trip as text.";return}}
-  save();renderAll();
+  if(mod)touch();save();renderAll();
 });
+
+/* ---------- sync through a private GitHub repo ---------- */
+var CFGKEY="trip-planner-sync-v1",SYNC={cfg:null,msg:"",busy:false,again:false,timer:null,pending:false};
+try{SYNC.cfg=JSON.parse(localStorage.getItem(CFGKEY))}catch(e){}
+function setMsg(m){SYNC.msg=m;var el=q("#syncstat");if(el)el.textContent=m}
+function b64e(s){return btoa(unescape(encodeURIComponent(s)))}
+function b64d(s){return decodeURIComponent(escape(atob(String(s).replace(/\s/g,""))))}
+function isPristine(t){return !t.u&&t.name==="My first trip"&&!t.legs.length&&!t.lines.length&&!t.groups.length&&!t.stops.length&&!t.notes}
+function canon(d){var tr=d.trips.slice().sort(function(a,b){return a.id<b.id?-1:1}),dd={};Object.keys(d.dead||{}).sort().forEach(function(k){dd[k]=d.dead[k]});return JSON.stringify({t:tr,d:dd})}
+function merge(local,remote){
+  var dead={},map={},order=[];
+  [remote.dead||{},local.dead||{}].forEach(function(d){Object.keys(d).forEach(function(k){dead[k]=Math.max(dead[k]||0,num(d[k]))})});
+  [local.trips,remote.trips].forEach(function(list){(list||[]).forEach(function(raw){var t=normalize(raw);t.id=str(raw.id)||uid();
+    if(!map[t.id]){map[t.id]=t;order.push(t.id)}else if(num(t.u)>num(map[t.id].u)){map[t.id]=t}})});
+  var trips=order.map(function(id){return map[id]}).filter(function(t){return !(dead[t.id]&&dead[t.id]>=num(t.u))});
+  return {trips:trips,dead:dead};
+}
+function gh(path,body,method){var c=SYNC.cfg,h={"Authorization":"Bearer "+c.t,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};if(body)h["Content-Type"]="application/json";
+  return fetch("https://api.github.com/repos/"+c.o+"/"+c.r+path,{method:method||"GET",cache:"no-store",headers:h,body:body})}
+async function pull(){
+  var r=await gh("/contents/trips.json");
+  if(r.status===404)return {sha:null,data:{trips:[],dead:{}}};
+  if(!r.ok)throw new Error(r.status===401?"The token was refused.":r.status===403?"The token cannot read this repo.":"GitHub answered "+r.status+".");
+  var j=await r.json(),d=j.content?JSON.parse(b64d(j.content)):{};
+  return {sha:j.sha,data:{trips:Array.isArray(d.trips)?d.trips:[],dead:(d.dead&&typeof d.dead==="object")?d.dead:{}}};
+}
+async function push(data,sha){
+  var body={message:"Sync trips",content:b64e(JSON.stringify(data))};if(sha)body.sha=sha;
+  var r=await gh("/contents/trips.json",JSON.stringify(body),"PUT");
+  if(r.status===409||r.status===422)return {conflict:true};
+  if(!r.ok)throw new Error(r.status===403||r.status===404?"The token needs Contents: Read and write on this repo.":"GitHub answered "+r.status+".");
+  return {ok:true};
+}
+function rerender(){var a=document.activeElement;if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)){SYNC.pending=true;return}renderAll()}
+document.addEventListener("focusout",function(){if(SYNC.pending){SYNC.pending=false;setTimeout(renderAll,50)}});
+function schedulePush(){if(!SYNC.cfg)return;clearTimeout(SYNC.timer);setMsg("Waiting to sync…");SYNC.timer=setTimeout(doSync,1500)}
+async function doSync(){
+  if(!SYNC.cfg)return;
+  if(SYNC.busy){SYNC.again=true;return}
+  SYNC.busy=true;setMsg("Syncing…");
+  try{
+    for(var n=0;n<3;n++){
+      var cur=DB.cur,r=await pull();
+      var local={trips:DB.trips.filter(function(t){return !isPristine(t)}),dead:DB.dead||{}};
+      var merged=merge(local,r.data);
+      if(canon(merged)!==canon(r.data)){var p=await push(merged,r.sha);if(p.conflict)continue}
+      if(canon({trips:DB.trips,dead:DB.dead})!==canon(merged)){
+        DB.trips=merged.trips;DB.dead=merged.dead;
+        if(!DB.trips.length){var nb=normalize({name:"My first trip"});nb.id=uid();DB.trips.push(nb)}
+        DB.cur=DB.trips.some(function(t){return t.id===cur})?cur:DB.trips[0].id;saveLocal();rerender()}
+      setMsg("Synced at "+new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));break}
+  }catch(e){setMsg("Sync problem: "+(e&&e.message?e.message:"are you offline?"))}
+  finally{SYNC.busy=false;if(SYNC.again){SYNC.again=false;schedulePush()}}
+}
+async function connect(o,r,t){
+  o=o.trim();r=r.trim();t=t.trim();
+  if(!o||!r||!t){setMsg("Fill in the repo as owner/name and paste the token.");return}
+  SYNC.cfg={o:o,r:r,t:t};setMsg("Connecting…");
+  try{var x=await gh("");
+    if(!x.ok){SYNC.cfg=null;setMsg(x.status===401?"GitHub refused that token.":"Cannot see that repo with this token. Check the name and the token's repo access.");return}
+    var j=await x.json();
+    if(!j.private){SYNC.cfg=null;setMsg("That repo is public, so your trips would be public. Use a private repo.");return}
+    if(j.permissions&&j.permissions.push===false){SYNC.cfg=null;setMsg("The token can read but not write. Give it Contents: Read and write.");return}
+    localStorage.setItem(CFGKEY,JSON.stringify(SYNC.cfg));
+  }catch(e){SYNC.cfg=null;setMsg("Could not reach GitHub.");return}
+  renderAll();doSync();
+}
+function rSync(){
+  var c=SYNC.cfg;
+  if(c)return '<div class="card stack-gap"><h2>Sync across devices</h2><p class="sub">Connected to <b>'+esc(c.o+"/"+c.r)+'</b>. Changes save to that private repo and every connected device picks them up within a minute.</p><div class="meta" id="syncstat">'+esc(SYNC.msg)+'</div><div class="row-btns"><button class="btn on" data-act="sync-now">Sync now</button><button class="btn" data-act="sync-copy">Copy sync code</button><button class="btn danger arm" data-act="sync-off">Disconnect</button></div><textarea id="synccode" class="mono-box" style="min-height:70px" aria-label="Sync code" readonly placeholder="Press Copy sync code, then paste it on your other device."></textarea><p class="note">The sync code contains your access token. Treat it like a password and paste it only on your own devices.</p></div>';
+  return '<div class="card stack-gap"><h2>Sync across devices</h2><p class="sub">Keep the same trips on your phone and computer through a private GitHub repo that only you can open.</p>'+
+    '<div class="fields"><label class="f">Private repo, as owner/name<input type="text" id="syncrepo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your-name/Trip_Planner_Data"></label><label class="f">Access token<input type="password" id="synctoken" autocomplete="off" placeholder="github_pat_..."></label></div>'+
+    '<div class="row-btns"><button class="btn on" data-act="sync-connect">Connect</button></div>'+
+    '<label class="f">Or paste a sync code from another device<input type="text" id="syncin" autocomplete="off" autocapitalize="off" spellcheck="false"></label><div class="row-btns"><button class="btn" data-act="sync-code">Connect with code</button></div>'+
+    '<div class="meta" id="syncstat">'+esc(SYNC.msg)+'</div>'+
+    '<p class="note">Create a private repo, then a fine-grained token limited to that repo with Contents set to Read and write. Use the code on your second device so you only type the token once.</p></div>';
+}
 
 /* ---------- tabs ---------- */
 function show(){
@@ -486,7 +571,7 @@ function show(){
 qa(".tabs button").forEach(function(b){b.addEventListener("click",function(){location.hash=b.dataset.tab;window.scrollTo(0,0)})});
 window.addEventListener("hashchange",show);
 
-save();renderAll();show();
+saveLocal();renderAll();show();if(SYNC.cfg)doSync();document.addEventListener("visibilitychange",function(){if(!document.hidden&&SYNC.cfg)doSync()});setInterval(function(){if(!document.hidden&&SYNC.cfg&&!SYNC.busy)doSync()},60000);
 })();
 </script>
 </body>
