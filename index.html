@@ -476,6 +476,7 @@ document.addEventListener("click",function(e){
     try{navigator.clipboard.writeText(box.value).then(function(){done("Copied.")},function(){box.select();done("Text selected. Copy it with your device.")})}catch(x){box.select();done("Text selected. Copy it with your device.")}return}
   else if(a==="sync-connect"){var rp=q("#syncrepo").value.trim().replace(/^https?:\/\/github\.com\//,"").replace(/\.git$/,"").split("/");connect(rp[0]||"",rp[1]||"",q("#synctoken").value);return}
   else if(a==="sync-code"){try{var cc=JSON.parse(b64d(q("#syncin").value.trim().replace(/^tps1\./,"")));connect(String(cc.o),String(cc.r),String(cc.t))}catch(x){setMsg("That sync code is not valid.")}return}
+  else if(a==="sync-link"){var lk=location.href.split("#")[0]+"#sync="+encodeURIComponent("tps1."+b64e(JSON.stringify(SYNC.cfg))),bl=q("#synccode");bl.value=lk;try{navigator.clipboard.writeText(lk).then(function(){setMsg("Connect link copied.")},function(){bl.select();setMsg("Link selected. Copy it with your device.")})}catch(x){bl.select();setMsg("Link selected. Copy it with your device.")}return}
   else if(a==="sync-now"){doSync();return}
   else if(a==="sync-copy"){var bx=q("#synccode");bx.value="tps1."+b64e(JSON.stringify(SYNC.cfg));try{navigator.clipboard.writeText(bx.value).then(function(){setMsg("Sync code copied.")},function(){bx.select();setMsg("Code selected. Copy it with your device.")})}catch(x){bx.select();setMsg("Code selected. Copy it with your device.")}return}
   else if(a==="sync-off"){SYNC.cfg=null;try{localStorage.removeItem(CFGKEY)}catch(x){}setMsg("");renderAll();return}
@@ -551,9 +552,15 @@ async function connect(o,r,t){
   }catch(e){SYNC.cfg=null;setMsg("Could not reach GitHub.");return}
   renderAll();doSync();
 }
+function takeSyncHash(){
+  var m=/^#sync=(.+)$/.exec(location.hash||"");if(!m)return;
+  try{history.replaceState(null,"",location.pathname+location.search+"#setup")}catch(e){location.hash="setup"}
+  try{var cc=JSON.parse(b64d(decodeURIComponent(m[1]).replace(/^tps1\./,"")));connect(String(cc.o),String(cc.r),String(cc.t))}
+  catch(x){setMsg("That connect link is not valid.")}
+}
 function rSync(){
   var c=SYNC.cfg;
-  if(c)return '<div class="card stack-gap"><h2>Sync across devices</h2><p class="sub">Connected to <b>'+esc(c.o+"/"+c.r)+'</b>. Changes save to that private repo and every connected device picks them up within a minute.</p><div class="meta" id="syncstat">'+esc(SYNC.msg)+'</div><div class="row-btns"><button class="btn on" data-act="sync-now">Sync now</button><button class="btn" data-act="sync-copy">Copy sync code</button><button class="btn danger arm" data-act="sync-off">Disconnect</button></div><textarea id="synccode" class="mono-box" style="min-height:70px" aria-label="Sync code" readonly placeholder="Press Copy sync code, then paste it on your other device."></textarea><p class="note">The sync code contains your access token. Treat it like a password and paste it only on your own devices.</p></div>';
+  if(c)return '<div class="card stack-gap"><h2>Sync across devices</h2><p class="sub">Connected to <b>'+esc(c.o+"/"+c.r)+'</b>. Changes save to that private repo and every connected device picks them up within a minute.</p><div class="meta" id="syncstat">'+esc(SYNC.msg)+'</div><div class="row-btns"><button class="btn on" data-act="sync-now">Sync now</button><button class="btn" data-act="sync-link">Copy connect link</button><button class="btn" data-act="sync-copy">Copy sync code</button><button class="btn danger arm" data-act="sync-off">Disconnect</button></div><textarea id="synccode" class="mono-box" style="min-height:70px" aria-label="Sync code" readonly placeholder="Copy the connect link, then open it on your other device. Or copy the sync code and paste it there."></textarea><p class="note">The connect link and sync code contain your access token. Anyone who has them can change your trips. Send them only to yourself, delete the message once the device is connected, and revoke the token on GitHub if one ever leaks.</p></div>';
   return '<div class="card stack-gap"><h2>Sync across devices</h2><p class="sub">Keep the same trips on your phone and computer through a private GitHub repo that only you can open.</p>'+
     '<div class="fields"><label class="f">Private repo, as owner/name<input type="text" id="syncrepo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your-name/Trip_Planner_Data"></label><label class="f">Access token<input type="password" id="synctoken" autocomplete="off" placeholder="github_pat_..."></label></div>'+
     '<div class="row-btns"><button class="btn on" data-act="sync-connect">Connect</button></div>'+
@@ -564,6 +571,7 @@ function rSync(){
 
 /* ---------- tabs ---------- */
 function show(){
+  takeSyncHash();
   var h=(location.hash||"").replace("#","");if(TABS.indexOf(h)<0)h="overview";
   TABS.forEach(function(x){q("#p-"+x).hidden=(x!==h)});
   qa(".tabs button").forEach(function(b){b.setAttribute("aria-selected",b.dataset.tab===h?"true":"false")});
